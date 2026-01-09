@@ -1,0 +1,217 @@
+name: Build & publish docker image
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g., 1.2.3) - leave empty for master build'
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        description: 'Release version (e.g., 1.2.3)'
+        required: false
+        type: string
+  release:
+    types: [published]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  build-amd64:
+    name: Build AMD64 Docker Image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create docker-binary directory
+        run: mkdir -p docker-binary
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: x86_64-unknown-linux-gnu-docker
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libssl-dev pkg-config
+
+      - name: Build Rust binary
+        working-directory: crates/cli
+        env:
+          RUSTFLAGS: '-C target-cpu=x86-64-v2'
+        run: |
+          cargo build --release --target x86_64-unknown-linux-gnu --features jemalloc
+
+      - name: Prepare binary for Docker
+        run: |
+          mkdir -p docker-binary
+          cp target/x86_64-unknown-linux-gnu/release/rrelayer_cli docker-binary/rrelayer_cli
+          chmod +x docker-binary/rrelayer_cli
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log into registry ${{ env.REGISTRY }}
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate SHA-based internal tag
+        id: tags
+        run: |
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          echo "tag=${{ env.IMAGE }}:sha-${SHORT_SHA}-amd64" >> $GITHUB_OUTPUT
+
+      - name: Build and push AMD64 Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.tags.outputs.tag }}
+          platforms: linux/amd64
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  build-arm64:
+    name: Build ARM64 Docker Image
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create docker-binary directory
+        run: mkdir -p docker-binary
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-unknown-linux-gnu-docker
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libssl-dev pkg-config
+
+      - name: Build Rust binary
+        working-directory: crates/cli
+        env:
+          RUSTFLAGS: '-C target-cpu=neoverse-n1'
+        run: |
+          cargo build --release --target aarch64-unknown-linux-gnu
+
+      - name: Prepare binary for Docker
+        run: |
+          mkdir -p docker-binary
+          cp target/aarch64-unknown-linux-gnu/release/rrelayer_cli docker-binary/rrelayer_cli
+          chmod +x docker-binary/rrelayer_cli
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log into registry ${{ env.REGISTRY }}
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate SHA-based internal tag
+        id: tags
+        run: |
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          echo "tag=${{ env.IMAGE }}:sha-${SHORT_SHA}-arm64" >> $GITHUB_OUTPUT
+
+      - name: Build and push ARM64 Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.tags.outputs.tag }}
+          platforms: linux/arm64
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  create-manifest:
+    name: Create Multi-Arch Manifest
+    runs-on: ubuntu-latest
+    needs: [build-amd64, build-arm64]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log into registry ${{ env.REGISTRY }}
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push multi-arch manifest
+        run: |
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          AMD64_IMAGE="${{ env.IMAGE }}:sha-${SHORT_SHA}-amd64"
+          ARM64_IMAGE="${{ env.IMAGE }}:sha-${SHORT_SHA}-arm64"
+          
+          echo "Source images:"
+          echo "  AMD64: $AMD64_IMAGE"
+          echo "  ARM64: $ARM64_IMAGE"
+          
+          VERSION="${{ inputs.version }}"
+          
+          if [ -n "$VERSION" ]; then
+            # Release build: create version tag and latest tag
+            echo "Creating release manifests for version: $VERSION"
+            
+            # Version tag (e.g., 1.2.3)
+            echo "Creating manifest for tag: $VERSION"
+            docker buildx imagetools create -t "${{ env.IMAGE }}:$VERSION" \
+              "$AMD64_IMAGE" \
+              "$ARM64_IMAGE"
+            
+            # Latest tag
+            echo "Creating manifest for tag: latest"
+            docker buildx imagetools create -t "${{ env.IMAGE }}:latest" \
+              "$AMD64_IMAGE" \
+              "$ARM64_IMAGE"
+          else
+            # Non-release build (master): create master tag only
+            echo "Creating master manifest"
+            docker buildx imagetools create -t "${{ env.IMAGE }}:master" \
+              "$AMD64_IMAGE" \
+              "$ARM64_IMAGE"
+          fi
+          
+          echo "Manifests created successfully"

@@ -1,0 +1,158 @@
+# Networks
+
+Network-related SDK calls.
+
+## Get Network
+
+:::info
+Only basic auth authentication can get a network
+:::
+
+Get the network details.
+
+### Response
+
+```ts
+Promise<Network | null>;
+```
+
+Just so you understand the properties returned
+
+```ts
+export interface Network {
+  name: string;
+  chainId: number;
+  providerUrls: string[];
+}
+```
+
+### Example
+
+```ts
+// config.ts
+import { createClient } from 'rrelayer';
+import * as dotenv from "dotenv";
+dotenv.config();
+
+export const client = createClient({
+  serverUrl: 'http://localhost:8000',
+  auth: {
+    username: process.env.RRELAYER_AUTH_USERNAME!,
+    password: process.env.RRELAYER_AUTH_PASSWORD!,
+  },
+});
+
+...
+
+// get-network.ts
+import { client } from './config';
+
+// returns Network | null - import { Network } from 'rrelayer';
+let network = await client.network.get(11155111);
+```
+
+## Get Networks
+
+:::info
+Only basic auth authentication can get all networks
+:::
+
+Get all networks details.
+
+### Response
+
+```ts
+Promise<Networks[]>;
+```
+
+Just so you understand the properties returned
+
+```ts
+export interface Network {
+  name: string;
+  chainId: number;
+  providerUrls: string[];
+}
+```
+
+### Example
+
+```ts
+// config.ts
+import { createClient } from 'rrelayer';
+import * as dotenv from "dotenv";
+dotenv.config();
+
+export const client = createClient({
+  serverUrl: 'http://localhost:8000',
+  auth: {
+    username: process.env.RRELAYER_AUTH_USERNAME!,
+    password: process.env.RRELAYER_AUTH_PASSWORD!,
+  },
+});
+
+...
+
+// get-networks.ts
+import { client } from './config';
+
+// returns Network[] - import { Network } from 'rrelayer';
+let networks = await client.network.getAll();
+```
+
+## Gas Prices
+
+:::info
+Only basic auth authentication can get the networks gas prices
+:::
+
+Get the gas prices for the network.
+
+### Response
+
+```ts
+Promise<GasEstimatorResult | null>;
+```
+
+Just so you understand the properties returned
+
+```ts
+export interface GasPriceResult {
+  maxPriorityFee: number;
+  maxFee: number;
+  minWaitTimeEstimate?: number;
+  maxWaitTimeEstimate?: number;
+}
+
+export interface GasEstimatorResult {
+  slow: GasPriceResult;
+  medium: GasPriceResult;
+  fast: GasPriceResult;
+  superFast: GasPriceResult;
+}
+```
+
+### Example
+
+```ts
+// config.ts
+import { createClient } from 'rrelayer';
+import * as dotenv from "dotenv";
+dotenv.config();
+
+export const client = createClient({
+  serverUrl: 'http://localhost:8000',
+  auth: {
+    username: process.env.RRELAYER_AUTH_USERNAME!,
+    password: process.env.RRELAYER_AUTH_PASSWORD!,
+  },
+});
+
+...
+
+// get-gas-prices.ts
+import { client } from './config';
+
+// returns GasEstimatorResult | null - import { GasEstimatorResult } from 'rrelayer';
+let gasPrices = await client.network.getGasPrices(11155111);
+```
